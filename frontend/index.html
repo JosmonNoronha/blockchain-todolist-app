@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Blockchain Todo List</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.7.0/ethers.umd.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 600px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+        }
+
+        h1 {
+            color: #667eea;
+            text-align: center;
+            margin-bottom: 10px;
+        }
+
+        .wallet-info {
+            text-align: center;
+            margin-bottom: 20px;
+            padding: 10px;
+            background: #f0f0f0;
+            border-radius: 10px;
+            font-size: 14px;
+        }
+
+        .connect-btn {
+            width: 100%;
+            padding: 15px;
+            background: #667eea;
+            color: white;
+            border: none;
+            border-radius: 10px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .connect-btn:hover {
+            background: #5568d3;
+            transform: translateY(-2px);
+        }
+
+        .input-group {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        #taskInput {
+            flex: 1;
+            padding: 12px;
+            border: 2px solid #e0e0e0;
+            border-radius: 10px;
+            font-size: 16px;
+        }
+
+        #taskInput:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        #addTaskBtn {
+            padding: 12px 30px;
+            background: #667eea;
+            color: white;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            font-size: 16px;
+            transition: all 0.3s;
+        }
+
+        #addTaskBtn:hover {
+            background: #5568d3;
+        }
+
+        #addTaskBtn:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+
+        .task-list {
+            list-style: none;
+        }
+
+        .task-item {
+            background: #f8f9fa;
+            padding: 15px;
+            margin-bottom: 10px;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            transition: all 0.3s;
+        }
+
+        .task-item:hover {
+            background: #e9ecef;
+        }
+
+        .task-item.completed {
+            opacity: 0.6;
+        }
+
+        .task-item.completed .task-content {
+            text-decoration: line-through;
+        }
+
+        .task-checkbox {
+            width: 20px;
+            height: 20px;
+            cursor: pointer;
+        }
+
+        .task-content {
+            flex: 1;
+            font-size: 16px;
+        }
+
+        .task-time {
+            font-size: 12px;
+            color: #666;
+            margin-right: 10px;
+        }
+
+        .delete-btn {
+            padding: 8px 15px;
+            background: #dc3545;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+
+        .delete-btn:hover {
+            background: #c82333;
+        }
+
+        .loading {
+            text-align: center;
+            color: #667eea;
+            margin: 20px 0;
+        }
+
+        .error {
+            background: #f8d7da;
+            color: #721c24;
+            padding: 10px;
+            border-radius: 5px;
+            margin-bottom: 10px;
+        }
+
+        .hidden {
+            display: none;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 40px;
+            color: #999;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔗 Blockchain Todo List</h1>
+        
+        <div id="walletSection">
+            <button class="connect-btn" id="connectBtn">Connect MetaMask Wallet</button>
+        </div>
+
+        <div id="appSection" class="hidden">
+            <div class="wallet-info">
+                <strong>Connected:</strong> <span id="walletAddress"></span>
+            </div>
+
+            <div class="input-group">
+                <input type="text" id="taskInput" placeholder="Enter your task...">
+                <button id="addTaskBtn">Add Task</button>
+            </div>
+
+            <div id="errorDiv" class="error hidden"></div>
+            <div id="loadingDiv" class="loading hidden">⏳ Processing transaction...</div>
+
+            <ul class="task-list" id="taskList"></ul>
+            <div id="emptyState" class="empty-state">
+                No tasks yet. Add your first task! 🚀
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Replace with your deployed contract address
+        const CONTRACT_ADDRESS = "generated_contract_address_here";
+        
+        const CONTRACT_ABI = [
+            "function createTask(string memory _content) public",
+            "function toggleTask(uint256 _taskId) public",
+            "function deleteTask(uint256 _taskId) public",
+            "function getTasks() public view returns (tuple(uint256 id, string content, bool completed, uint256 timestamp)[])",
+            "event TaskCreated(address indexed user, uint256 id, string content, uint256 timestamp)",
+            "event TaskCompleted(address indexed user, uint256 id)",
+            "event TaskDeleted(address indexed user, uint256 id)"
+        ];
+
+        let provider;
+        let signer;
+        let contract;
+        let userAddress;
+
+        // Connect wallet
+        document.getElementById('connectBtn').addEventListener('click', async () => {
+            try {
+                if (typeof window.ethereum === 'undefined') {
+                    alert('Please install MetaMask!');
+                    return;
+                }
+
+                provider = new ethers.BrowserProvider(window.ethereum);
+                await provider.send("eth_requestAccounts", []);
+                signer = await provider.getSigner();
+                userAddress = await signer.getAddress();
+
+                contract = new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, signer);
+
+                document.getElementById('walletSection').classList.add('hidden');
+                document.getElementById('appSection').classList.remove('hidden');
+                document.getElementById('walletAddress').textContent = 
+                    userAddress.slice(0, 6) + '...' + userAddress.slice(-4);
+
+                loadTasks();
+            } catch (error) {
+                console.error(error);
+                showError('Failed to connect wallet: ' + error.message);
+            }
+        });
+
+        // Add task
+        document.getElementById('addTaskBtn').addEventListener('click', addTask);
+        document.getElementById('taskInput').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') addTask();
+        });
+
+        async function addTask() {
+            const taskInput = document.getElementById('taskInput');
+            const taskContent = taskInput.value.trim();
+
+            if (!taskContent) {
+                showError('Please enter a task');
+                return;
+            }
+
+            try {
+                showLoading(true);
+                const tx = await contract.createTask(taskContent);
+                await tx.wait();
+                
+                taskInput.value = '';
+                await loadTasks();
+                showLoading(false);
+            } catch (error) {
+                console.error(error);
+                showError('Failed to add task: ' + error.message);
+                showLoading(false);
+            }
+        }
+
+        async function toggleTask(taskId) {
+            try {
+                showLoading(true);
+                const tx = await contract.toggleTask(taskId);
+                await tx.wait();
+                await loadTasks();
+                showLoading(false);
+            } catch (error) {
+                console.error(error);
+                showError('Failed to toggle task: ' + error.message);
+                showLoading(false);
+            }
+        }
+
+        async function deleteTask(taskId) {
+            try {
+                showLoading(true);
+                const tx = await contract.deleteTask(taskId);
+                await tx.wait();
+                await loadTasks();
+                showLoading(false);
+            } catch (error) {
+                console.error(error);
+                showError('Failed to delete task: ' + error.message);
+                showLoading(false);
+            }
+        }
+
+        async function loadTasks() {
+            try {
+                const tasks = await contract.getTasks();
+                const taskList = document.getElementById('taskList');
+                const emptyState = document.getElementById('emptyState');
+
+                taskList.innerHTML = '';
+
+                if (tasks.length === 0) {
+                    emptyState.classList.remove('hidden');
+                } else {
+                    emptyState.classList.add('hidden');
+                    
+                    tasks.forEach((task, index) => {
+                        const li = document.createElement('li');
+                        li.className = 'task-item' + (task.completed ? ' completed' : '');
+                        
+                        const date = new Date(Number(task.timestamp) * 1000);
+                        const timeStr = date.toLocaleDateString() + ' ' + 
+                                      date.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+
+                        li.innerHTML = `
+                            <input type="checkbox" class="task-checkbox" 
+                                   ${task.completed ? 'checked' : ''} 
+                                   onchange="toggleTask(${index})">
+                            <span class="task-content">${task.content}</span>
+                            <span class="task-time">${timeStr}</span>
+                            <button class="delete-btn" onclick="deleteTask(${index})">Delete</button>
+                        `;
+                        
+                        taskList.appendChild(li);
+                    });
+                }
+            } catch (error) {
+                console.error(error);
+                showError('Failed to load tasks: ' + error.message);
+            }
+        }
+
+        function showLoading(show) {
+            const loadingDiv = document.getElementById('loadingDiv');
+            const addBtn = document.getElementById('addTaskBtn');
+            
+            if (show) {
+                loadingDiv.classList.remove('hidden');
+                addBtn.disabled = true;
+            } else {
+                loadingDiv.classList.add('hidden');
+                addBtn.disabled = false;
+            }
+        }
+
+        function showError(message) {
+            const errorDiv = document.getElementById('errorDiv');
+            errorDiv.textContent = message;
+            errorDiv.classList.remove('hidden');
+            setTimeout(() => errorDiv.classList.add('hidden'), 5000);
+        }
+    </script>
+</body>
+</html>
